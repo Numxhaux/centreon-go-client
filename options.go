@@ -152,15 +152,16 @@ func (c *Client) list(ctx context.Context, path string, opts []ListOption, resul
 
 // isLastPage determines whether the current page is the final one.
 func isLastPage(page, userLimit int, meta Meta, resultCount int) bool {
+	// An empty result ends iteration even when the reported total is stale.
+	if resultCount == 0 {
+		return true
+	}
 	pageSize := userLimit
 	if pageSize <= 0 {
 		pageSize = meta.Limit
 	}
 	if pageSize <= 0 {
 		pageSize = resultCount
-	}
-	if pageSize <= 0 {
-		return true
 	}
 	if meta.Total > 0 {
 		return page*pageSize >= meta.Total

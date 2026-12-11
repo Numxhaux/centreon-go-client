@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -78,6 +80,53 @@ func TestServiceService_List(t *testing.T) {
 	}
 	if svc2.RetryCheckInterval == nil || *svc2.RetryCheckInterval != 1 {
 		t.Errorf("Result[1].RetryCheckInterval = %v, want 1", svc2.RetryCheckInterval)
+	}
+}
+
+func TestServiceService_AllStopsOnEmptyPage(t *testing.T) {
+	type item struct {
+		ID int `json:"id"`
+	}
+	for _, tc := range []struct {
+		name         string
+		firstPage    []item
+		wantRequests int32
+		opts         []ListOption
+	}{
+		{name: "empty first page", wantRequests: 1},
+		{name: "empty after short nonempty page", firstPage: []item{{ID: 42}}, wantRequests: 2, opts: []ListOption{WithLimit(2)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, c := newTestMux(t)
+			var requests atomic.Int32
+
+			mux.HandleFunc("GET /centreon/api/latest/configuration/services", func(w http.ResponseWriter, _ *http.Request) {
+				page := requests.Add(1)
+				results := []item{}
+				if page == 1 {
+					results = append(results, tc.firstPage...)
+				}
+				writeJSON(w, http.StatusOK, ListResponse[item]{
+					Result: results,
+					Meta:   Meta{Page: int(page), Limit: 2, Total: 6},
+				})
+			})
+
+			var services []item
+			for service, err := range c.Services.All(t.Context(), tc.opts...) {
+				if err != nil {
+					t.Fatalf("All: %v", err)
+				}
+				services = append(services, item{ID: service.ID})
+			}
+
+			if !slices.Equal(services, tc.firstPage) {
+				t.Errorf("yielded items = %v, want %v", services, tc.firstPage)
+			}
+			if got := requests.Load(); got != tc.wantRequests {
+				t.Errorf("made %d requests, want %d", got, tc.wantRequests)
+			}
+		})
 	}
 }
 
